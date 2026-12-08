@@ -7,7 +7,7 @@ import { InputText } from 'primeng/inputtext';
 import { Message } from 'primeng/message';
 import { Select } from 'primeng/select';
 import { TableModule } from 'primeng/table';
-import { TableSearch, withQ } from '../shared/table-search';
+import { TableSearch, ColFilter, numQ, withQ } from '../shared/table-search';
 import { IdleItem } from '../core/models';
 import { Store } from '../core/store';
 
@@ -21,7 +21,7 @@ const QTY_FILTERS = [
 /** Slide 19: move material not used for more than 1 month to another site, with search and filters */
 @Component({
   selector: 'app-transfer',
-  imports: [FormsModule, Button, InputNumber, InputText, Message, Select, TableModule, TableSearch],
+  imports: [FormsModule, Button, InputNumber, InputText, Message, Select, TableModule, TableSearch, ColFilter],
   template: `
     <p class="mb-3 text-sm text-slate-600">Material not used for more than 1 month (purple) can be moved to a site that needs it.</p>
 
@@ -34,9 +34,10 @@ const QTY_FILTERS = [
     </div>
 
     <section class="card !p-0">
-      <p-table [showGridlines]="true" #dt [paginator]="true" [rows]="10" [rowsPerPageOptions]="[5, 10, 25, 50]" [globalFilterFields]="['_q']" [value]="items()" dataKey="key" selectionMode="single" [(selection)]="selected" [scrollable]="true">
+      <p-table [showGridlines]="true" #dt [paginator]="true" [showCurrentPageReport]="true" currentPageReportTemplate="Showing {first} to {last} of {totalRecords} records" [rows]="10" [rowsPerPageOptions]="[5, 10, 25, 50]" [globalFilterFields]="['_q']" [value]="items()" dataKey="key" selectionMode="single" [(selection)]="selected" [scrollable]="true">
         <ng-template #header>
           <tr><th class="w-12"></th><th>From site</th><th>Material</th><th>Quantity</th><th>Not used for</th><th>Status</th></tr>
+          <tr><th></th><th><app-col-filter [table]="dt" field="site" /></th><th><app-col-filter [table]="dt" field="material" /></th><th><app-col-filter [table]="dt" field="qty" /></th><th><app-col-filter [table]="dt" field="days" /></th><th><app-col-filter [table]="dt" field="status" /></th></tr>
         </ng-template>
         <ng-template #body let-i>
           <tr [pSelectableRow]="i">
@@ -103,7 +104,7 @@ export class Transfer {
       if (f === 'gt1000' && i.qty <= 1000) return false;
       return true;
     });
-    return withQ(list, i => [i.siteName, i.materialName, i.qty, i.qty.toLocaleString('en-US'), i.unit, i.days + ' days']);
+    return withQ(list, i => ({ site: i.siteName, material: i.materialName, qty: numQ(i.qty) + ' ' + i.unit, days: i.days + ' days', status: this.selected()?.key === i.key ? 'Selected' : 'Available' }));
   });
 
   constructor() {

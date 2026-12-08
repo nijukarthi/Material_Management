@@ -4,14 +4,14 @@ import { FormsModule } from '@angular/forms';
 import { Button } from 'primeng/button';
 import { Select } from 'primeng/select';
 import { TableModule } from 'primeng/table';
-import { TableSearch, dateQ, withQ } from '../shared/table-search';
+import { TableSearch, ColFilter, dateQ, withQ } from '../shared/table-search';
 import { Store } from '../core/store';
 import { StatusTag } from '../shared/status-tag';
 
 /** Slide 20: every material movement with date, time and user (audit trail) */
 @Component({
   selector: 'app-history',
-  imports: [DatePipe, FormsModule, Button, Select, TableModule, TableSearch, StatusTag],
+  imports: [DatePipe, FormsModule, Button, Select, TableModule, TableSearch, ColFilter, StatusTag],
   template: `
     <div class="mb-3 flex flex-wrap items-center gap-3">
       <p-select [options]="siteOptions()" [(ngModel)]="site" optionLabel="label" optionValue="value" class="w-56" />
@@ -21,9 +21,10 @@ import { StatusTag } from '../shared/status-tag';
     </div>
     <section class="card !p-0">
       <div class="mb-3 flex justify-end"><app-table-search [table]="dt" /></div>
-      <p-table [showGridlines]="true" #dt [paginator]="true" [rows]="10" [rowsPerPageOptions]="[5, 10, 25, 50]" [globalFilterFields]="['_q']" [value]="searchRows()" [scrollable]="true" size="small">
+      <p-table [showGridlines]="true" #dt [paginator]="true" [showCurrentPageReport]="true" currentPageReportTemplate="Showing {first} to {last} of {totalRecords} records" [rows]="10" [rowsPerPageOptions]="[5, 10, 25, 50]" [globalFilterFields]="['_q']" [value]="searchRows()" [scrollable]="true" size="small">
         <ng-template #header>
           <tr><th>Date and time</th><th>Site</th><th>Material</th><th>Transaction</th><th>Reference / stage</th><th class="text-right">Quantity</th><th>Entered by</th></tr>
+          <tr><th><app-col-filter [table]="dt" field="date" /></th><th><app-col-filter [table]="dt" field="site" /></th><th><app-col-filter [table]="dt" field="material" /></th><th><app-col-filter [table]="dt" field="type" /></th><th><app-col-filter [table]="dt" field="ref" /></th><th><app-col-filter [table]="dt" field="qty" /></th><th><app-col-filter [table]="dt" field="by" /></th></tr>
         </ng-template>
         <ng-template #body let-t>
           <tr>
@@ -49,7 +50,7 @@ export class History {
     .filter(t => (this.site() === 'all' || t.siteId === this.site()) && (this.material() === 'all' || t.materialId === this.material()))
     .sort((a, b) => b.at.getTime() - a.at.getTime()));
 
-  protected searchRows = computed(() => withQ(this.rows(), t => [dateQ(t.at), this.store.siteName(t.siteId), this.store.materialName(t.materialId), t.type, t.ref, t.stage, this.store.show(t.materialId, t.qty), t.by, t.remarks]));
+  protected searchRows = computed(() => withQ(this.rows(), t => ({ date: dateQ(t.at), site: this.store.siteName(t.siteId), material: this.store.materialName(t.materialId), type: t.type, ref: [t.ref, t.stage].join(' '), qty: this.store.show(t.materialId, t.qty), by: t.by, remarks: t.remarks })));
 
   protected exportCsv() {
     const head = ['Date', 'Site', 'Material', 'Transaction', 'Reference', 'Quantity', 'Entered by'];

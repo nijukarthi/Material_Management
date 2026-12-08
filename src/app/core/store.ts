@@ -1,5 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { IdleItem, MatRequest, Material, ReqStatus, Role, Site, Stage, Txn, TxnType, User } from './models';
+import { IdleItem, MatRequest, Material, MoneyEntry, ReqStatus, Role, Site, Stage, Txn, TxnType, User } from './models';
 import { MATERIALS, PLANS, REQUESTS, SITES, USERS, buildTxns } from './seed';
 
 const DAY = 86_400_000;
@@ -27,7 +27,7 @@ export class Store {
   /** Sites the signed-in user may see (rule 1: managers only see their assigned sites) */
   readonly mySites = computed(() => {
     const u = this.user();
-    return u.role === 'owner' ? this.sites() : this.sites().filter(s => u.siteIds.includes(s.id));
+    return u.role === 'owner' ? this.sites() : this.sites().filter(s => s.manager === u.name);
   });
 
   /** Stock per site|material = received + transfers in − consumed − transfers out (rules 3 and 4) */
@@ -91,6 +91,44 @@ export class Store {
   }
   displayNum = (materialId: string, base: number) => base / (this.material(materialId)?.displayFactor ?? 1);
 
+  // ---- money ----
+  readonly managers = USERS.filter(u => u.role === 'manager').map(u => u.name);
+
+  /**
+   * Every entry of every site, oldest first, with what it did to the budget:
+   * an approval commits its value; a delivery costs only what was not already approved;
+   * a transfer moves the value from one site to the other.
+   */
+  readonly moneyTrail = computed(() => {
+    const requests = new Map(this.requests().map(r => [r.id, r]));
+    const used = new Map<string, number>();
+    const out = new Map<string, MoneyEntry[]>(this.sites().map(s => [s.id, []]));
+    for (const t of [...this.txns()].sort((a, b) => a.at.getTime() - b.at.getTime() || a.id - b.id)) {
+      const rate = t.rate ?? this.material(t.materialId)?.rate ?? 0;
+      const value = t.qty * rate;
+      let impact = 0;
+      if (t.type === 'Approved' || t.type === 'Transfer in') impact = value;
+      else if (t.type === 'Transfer out') impact = -value;
+      else if (t.type === 'Received') {
+        const r = requests.get(t.ref);
+        impact = r ? Math.max(0, t.qty - (r.approvedQty ?? 0)) * rate : value;
+      }
+      const spent = (used.get(t.siteId) ?? 0) + impact;
+      used.set(t.siteId, spent);
+      out.get(t.siteId)?.push({ ...t, rate, value, impact, balance: (this.site(t.siteId)?.budget ?? 0) - spent });
+    }
+    return out;
+  });
+
+  budget = (siteId: string) => this.site(siteId)?.budget ?? 0;
+  spent = (siteId: string) => (this.moneyTrail().get(siteId) ?? []).reduce((a, t) => a + t.impact, 0);
+  remaining = (siteId: string) => this.budget(siteId) - this.spent(siteId);
+  pendingValue = (siteId: string) => this.requests()
+    .filter(r => r.siteId === siteId && r.status === 'Pending').reduce((a, r) => a + r.qty * r.rate, 0);
+  money = (n: number) => (n < 0 ? '-₹' : '₹') + Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  approvalText = (r: MatRequest) =>
+    r.status === 'Pending' ? 'Waiting for owner' : r.autoApproved ? 'Auto (within budget)' : 'Owner';
+
   // ---- session ----
   readonly authed = signal(false);
   /** Validates credentials; returns true and starts the session when they match */
@@ -106,27 +144,40 @@ export class Store {
 
   // ---- commands ----
   private add(t: Omit<Txn, 'id' | 'at' | 'by'> & { at?: Date }) {
-    this.txns.update(list => [...list, { ...t, id: ++this.txnSeq, at: t.at ?? new Date(), by: this.user().name }]);
+    this.txns.update(list => [...list, { ...t, rate: t.rate ?? this.material(t.materialId)?.rate, id: ++this.txnSeq, at: t.at ?? new Date(), by: t.remarks === 'Auto-approved: within budget' ? 'System' : this.user().name }]);
+  }
+
+  updateSite(id: string, change: Pick<Site, 'budget' | 'manager'>) {
+    this.sites.update(l => l.map(s => s.id === id ? { ...s, ...change } : s));
+  }
+
+  setRate(materialId: string, rate: number) {
+    this.materials.update(l => l.map(m => m.id === materialId ? { ...m, rate } : m));
   }
 
   createSite(s: Omit<Site, 'id'>) {
     this.sites.update(l => [...l, { ...s, id: 's' + (l.length + 1) }]);
   }
 
-  addMaterial(name: string, baseUnit: string, lowLevel: number) {
+  addMaterial(name: string, baseUnit: string, lowLevel: number, rate: number) {
     this.materials.update(l => [...l, {
       id: name.toLowerCase().replace(/\W+/g, '-'), name, baseUnit, units: [{ unit: baseUnit, factor: 1 }],
-      displayUnit: baseUnit, displayFactor: 1, lowLevel, active: true
+      displayUnit: baseUnit, displayFactor: 1, lowLevel, rate, active: true
     }]);
   }
 
-  submitRequest(r: { siteId: string; materialId: string; qty: number; neededBy: Date; reason: string }): string {
+  /** Within the remaining budget: approved at once. Beyond it: waits for the owner. */
+  submitRequest(r: { siteId: string; materialId: string; qty: number; neededBy: Date; reason: string }): { id: string; autoApproved: boolean } {
     const id = `REQ-${++this.seq + 58}`;
+    const rate = this.material(r.materialId)?.rate ?? 0;
+    const autoApproved = rate > 0 && r.qty * rate <= this.remaining(r.siteId);
     this.requests.update(l => [{
-      ...r, id, approvedQty: null, status: 'Pending', requestedBy: this.user().name, requestedAt: new Date()
+      ...r, id, rate, autoApproved, approvedQty: autoApproved ? r.qty : null, status: autoApproved ? 'Approved' : 'Pending',
+      requestedBy: this.user().name, requestedAt: new Date()
     }, ...l]);
-    this.add({ siteId: r.siteId, materialId: r.materialId, type: 'Requested', ref: id, qty: r.qty });
-    return id;
+    this.add({ siteId: r.siteId, materialId: r.materialId, type: 'Requested', ref: id, qty: r.qty, rate });
+    if (autoApproved) this.add({ siteId: r.siteId, materialId: r.materialId, type: 'Approved', ref: id, qty: r.qty, rate, remarks: 'Auto-approved: within budget' });
+    return { id, autoApproved };
   }
 
   decide(id: string, status: Exclude<ReqStatus, 'Pending'>, approvedQty: number, remarks: string) {
@@ -134,13 +185,27 @@ export class Store {
     if (!req) return;
     this.requests.update(l => l.map(r => r.id === id
       ? { ...r, status, approvedQty: status === 'Approved' ? approvedQty : null, ownerRemarks: remarks } : r));
-    this.add({ siteId: req.siteId, materialId: req.materialId, type: status === 'Approved' ? 'Approved' : 'Rejected', ref: id, qty: approvedQty, remarks });
+    this.add({ siteId: req.siteId, materialId: req.materialId, type: status === 'Approved' ? 'Approved' : 'Rejected', ref: id, qty: approvedQty, rate: req.rate, remarks });
+  }
+
+  /** Why a delivery cannot be saved, or '' when it can. Anything not already approved must fit the budget. */
+  receiveBlock(p: { siteId: string; materialId: string; qty: number; requestId?: string }): string {
+    const r = p.requestId ? this.requests().find(x => x.id === p.requestId) : undefined;
+    if (p.requestId && (!r || r.siteId !== p.siteId || r.materialId !== p.materialId)) return `${p.requestId} is for a different site or material.`;
+    const rate = r?.rate ?? this.material(p.materialId)?.rate ?? 0;
+    const extra = Math.max(0, p.qty - (r?.approvedQty ?? 0)) * rate;
+    return extra > 0 && extra > this.remaining(p.siteId)
+      ? `${this.money(extra)} is not approved and is more than the budget left (${this.money(this.remaining(p.siteId))}). Raise a request for owner approval.`
+      : '';
   }
 
   /** Stock only increases here, when the site confirms delivery (rule 3) */
-  receive(p: { siteId: string; materialId: string; qty: number; date: Date; supplier: string; requestId?: string }) {
-    this.add({ siteId: p.siteId, materialId: p.materialId, type: 'Received', ref: p.requestId ?? 'Delivery', qty: p.qty, at: p.date, remarks: p.supplier });
+  receive(p: { siteId: string; materialId: string; qty: number; date: Date; supplier: string; requestId?: string }): boolean {
+    if (this.receiveBlock(p)) return false;
+    const rate = this.requests().find(r => r.id === p.requestId)?.rate;
+    this.add({ siteId: p.siteId, materialId: p.materialId, type: 'Received', ref: p.requestId ?? 'Delivery', qty: p.qty, at: p.date, rate, remarks: p.supplier });
     if (p.requestId) this.requests.update(l => l.map(r => r.id === p.requestId ? { ...r, received: true } : r));
+    return true;
   }
 
   /** Rule 8: usage above available stock is refused */

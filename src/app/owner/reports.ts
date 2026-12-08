@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { Button } from 'primeng/button';
 import { UIChart } from 'primeng/chart';
 import { TableModule } from 'primeng/table';
-import { TableSearch, withQ } from '../shared/table-search';
+import { TableSearch, ColFilter, numQ, withQ } from '../shared/table-search';
 import { Store } from '../core/store';
 import { Kpi } from '../shared/kpi';
 
@@ -20,7 +20,7 @@ const baseOptions = (legend = false) => ({
 /** Slide 18: owner reports and analytics, with idle stock highlighted in purple */
 @Component({
   selector: 'app-reports',
-  imports: [DecimalPipe, RouterLink, Button, UIChart, TableModule, TableSearch, Kpi],
+  imports: [DecimalPipe, RouterLink, Button, UIChart, TableModule, TableSearch, ColFilter, Kpi],
   template: `
     <div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
       <app-kpi label="Construction sites" [value]="store.sites().length" />
@@ -45,10 +45,12 @@ const baseOptions = (legend = false) => ({
     <section class="card mt-6">
       <h2 class="card-title">Current stock by site</h2>
       <div class="mb-3 flex justify-end"><app-table-search [table]="dt" /></div>
-      <p-table [showGridlines]="true" #dt [paginator]="true" [rows]="10" [rowsPerPageOptions]="[5, 10, 25, 50]" [globalFilterFields]="['_q']" [value]="matRows()" size="small" [scrollable]="true">
+      <p-table [showGridlines]="true" #dt [paginator]="true" [showCurrentPageReport]="true" currentPageReportTemplate="Showing {first} to {last} of {totalRecords} records" [rows]="10" [rowsPerPageOptions]="[5, 10, 25, 50]" [globalFilterFields]="['_q']" [value]="matRows()" size="small" [scrollable]="true">
         <ng-template #header>
           <tr><th>Material</th>@for (s of store.sites(); track s.id) { <th class="text-center">{{ s.name }}</th> }
             <th class="text-center">All sites</th><th class="text-center">Received</th><th class="text-center">Used</th></tr>
+          <tr><th><app-col-filter [table]="dt" field="name" /></th>@for (s of store.sites(); track s.id) { <th><app-col-filter [table]="dt" [field]="s.id" /></th> }
+            <th><app-col-filter [table]="dt" field="all" /></th><th><app-col-filter [table]="dt" field="received" /></th><th><app-col-filter [table]="dt" field="used" /></th></tr>
         </ng-template>
         <ng-template #body let-m>
           <tr>
@@ -80,10 +82,14 @@ export class Reports {
   protected legendOptions = baseOptions(true);
 
   protected mats = computed(() => this.store.materials().filter(m => m.id !== 'wire'));
-  protected matRows = computed(() => withQ(this.mats(), m => [
-    m.name, ...this.store.sites().map(s => this.store.displayNum(m.id, this.store.available(s.id, m.id)).toFixed(2).replace(/\.?0+$/, '')),
-    this.store.displayNum(m.id, this.allStock(m.id)), this.store.displayNum(m.id, this.sum(m.id, 'Received')), this.store.displayNum(m.id, this.sum(m.id, 'Consumed'))
-  ]));
+  protected matRows = computed(() => withQ(this.mats(), m => {
+    const num = (n: number) => numQ(this.store.displayNum(m.id, n));
+    return {
+      name: m.name,
+      ...Object.fromEntries(this.store.sites().map(s => [s.id, num(this.store.available(s.id, m.id))])),
+      all: num(this.allStock(m.id)), received: num(this.sum(m.id, 'Received')), used: num(this.sum(m.id, 'Consumed'))
+    };
+  }));
   protected pending = computed(() => this.store.requests().filter(r => r.status === 'Pending').length);
 
   protected sum = (mat: string, type: 'Received' | 'Consumed') =>

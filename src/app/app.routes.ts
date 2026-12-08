@@ -13,6 +13,8 @@ export const routes: Routes = [
       { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
       { path: 'dashboard', data: { title: 'Dashboard' }, loadComponent: () => import('./owner/dashboard').then(m => m.Dashboard) },
       { path: 'sites', data: { title: 'Create Construction Site' }, loadComponent: () => import('./owner/sites').then(m => m.Sites) },
+      { path: 'finance', data: { title: 'Site Finance' }, loadComponent: () => import('./owner/finance').then(m => m.Finance) },
+      { path: 'finance/:id', data: { title: 'Site Money Trail' }, loadComponent: () => import('./owner/site-finance').then(m => m.SiteFinance) },
       { path: 'materials', data: { title: 'Material Master' }, loadComponent: () => import('./owner/materials').then(m => m.Materials) },
       { path: 'requests', data: { title: 'Material Requests' }, loadComponent: () => import('./owner/requests').then(m => m.Requests) },
       { path: 'requests/:id', data: { title: 'Review Request' }, loadComponent: () => import('./owner/request-review').then(m => m.RequestReview) },
@@ -30,7 +32,7 @@ export const routes: Routes = [
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'home' },
       { path: 'home', data: { title: 'Home' }, loadComponent: () => import('./manager/home').then(m => m.Home) },
-      { path: 'request', data: { title: 'Request Material' }, loadComponent: () => import('./manager/request-form').then(m => m.RequestForm) },
+      { path: 'request', data: { title: 'Request Indent Quantity' }, loadComponent: () => import('./manager/request-form').then(m => m.RequestForm) },
       { path: 'receive', data: { title: 'Receive Material' }, loadComponent: () => import('./manager/receive').then(m => m.Receive) },
       { path: 'usage', data: { title: 'Record Usage' }, loadComponent: () => import('./manager/usage').then(m => m.Usage) },
       { path: 'stock', data: { title: 'My Stock' }, loadComponent: () => import('./shared/stock').then(m => m.Stock) },

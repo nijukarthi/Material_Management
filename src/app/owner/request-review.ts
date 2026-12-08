@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, Location } from '@angular/common';
 import { Component, computed, inject, input, signal, effect } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -15,6 +15,8 @@ import { Kpi } from '../shared/kpi';
   selector: 'app-request-review',
   imports: [DatePipe, FormsModule, RouterLink, Button, InputNumber, InputText, Message, Kpi],
   template: `
+    <p-button label="Back" icon="pi pi-arrow-left" severity="secondary" [outlined]="true" size="small" styleClass="mb-4" (onClick)="back()" />
+
     @if (req(); as r) {
       <p-message severity="warn" class="mb-4 block">
         New request from {{ r.requestedBy }}, {{ store.siteName(r.siteId) }} | {{ r.requestedAt | date: 'dd-MMM-yyyy, HH:mm' }}
@@ -26,6 +28,17 @@ import { Kpi } from '../shared/kpi';
         <app-kpi label="Required by" [value]="(r.neededBy | date: 'dd-MMM')!" />
       </div>
 
+      <div class="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <app-kpi label="Site budget" [value]="store.money(store.budget(r.siteId))" />
+        <app-kpi label="Budget used" [value]="store.money(store.spent(r.siteId))" />
+        <app-kpi [label]="'Request value @ ₹' + r.rate + ' per ' + unit()" [value]="store.money((qty() || 0) * r.rate)" />
+        <app-kpi label="Left after approval" [value]="store.money(left())" [tone]="left() < 0 ? 'text-bad' : 'text-ok'" />
+      </div>
+      @if (r.status === 'Pending' && left() < 0) {
+        <p-message severity="error" class="mt-4 block">Approving takes this site {{ store.money(-left()) }} over budget.
+          <a class="font-bold underline" [routerLink]="['/owner/finance', r.siteId]">See the site's spending</a></p-message>
+      }
+
       <section class="card mt-6 grid gap-4">
         <p class="text-sm text-slate-600">
           Material: <b>{{ store.materialName(r.materialId) }}</b> | Reason: {{ r.reason }}
@@ -33,7 +46,10 @@ import { Kpi } from '../shared/kpi';
         <div class="grid gap-4 sm:grid-cols-2">
           <div><label class="lbl">Approved quantity ({{ unit() }}), can be changed</label>
             <p-inputnumber class="w-full" [(ngModel)]="qty" [min]="0" [useGrouping]="true" /></div>
-          <div><label class="lbl">Owner remarks</label><input pInputText class="w-full" [(ngModel)]="remarks" /></div>
+          <div><label class="lbl" for="remarks">Owner remarks (required to reject)</label>
+            <input pInputText id="remarks" class="w-full" [(ngModel)]="remarks" [invalid]="reasonMissing()" />
+            @if (reasonMissing()) { <small class="mt-1 block text-bad" role="alert">Enter a reason to reject this request.</small> }
+          </div>
         </div>
         <div class="grid gap-3 sm:grid-cols-2">
           <p-button label="Approve" icon="pi pi-check" severity="success" size="large" styleClass="w-full" [disabled]="!qty() || r.status !== 'Pending'" (onClick)="decide('Approved')" />
@@ -56,15 +72,36 @@ export class RequestReview {
   protected unit = computed(() => this.store.material(this.req()?.materialId ?? '')?.baseUnit ?? '');
   protected qty = signal(0);
   protected remarks = signal('');
+  private rejectTried = signal(false);
+  protected reasonMissing = computed(() => this.rejectTried() && !this.remarks().trim());
+  private location = inject(Location);
+
+  protected left = computed(() => {
+    const r = this.req();
+    if (!r) return 0;
+    return this.store.remaining(r.siteId) - (r.status === 'Pending' ? (this.qty() || 0) * r.rate : 0);
+  });
 
   constructor() {
     effect(() => { const r = this.req(); if (r) this.qty.set(r.qty); });
   }
 
+  /** Previous screen; the request list if this page was opened directly */
+  protected back() {
+    const state = this.location.getState() as { navigationId?: number } | null;
+    if ((state?.navigationId ?? 1) > 1) this.location.back();
+    else this.router.navigateByUrl('/owner/requests');
+  }
+
   protected decide(status: 'Approved' | 'Rejected') {
     const r = this.req();
     if (!r) return;
-    this.store.decide(r.id, status, this.qty(), this.remarks());
+    const remarks = this.remarks().trim();
+    if (status === 'Rejected' && !remarks) {
+      this.rejectTried.set(true);
+      return;
+    }
+    this.store.decide(r.id, status, this.qty(), remarks);
     this.toast.add({ severity: status === 'Approved' ? 'success' : 'error', summary: `${r.id} ${status.toLowerCase()}` });
     this.router.navigateByUrl('/owner/requests');
   }

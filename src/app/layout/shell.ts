@@ -3,7 +3,9 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map, startWith } from 'rxjs';
+import { ConfirmationService } from 'primeng/api';
 import { Button } from 'primeng/button';
+import { ConfirmDialog } from 'primeng/confirmdialog';
 import { Drawer } from 'primeng/drawer';
 import { Store } from '../core/store';
 
@@ -12,6 +14,7 @@ interface NavItem { label: string; link: string; icon: string }
 const OWNER_NAV: NavItem[] = [
   { label: 'Dashboard', link: '/owner/dashboard', icon: 'pi-home' },
   { label: 'Sites', link: '/owner/sites', icon: 'pi-building' },
+  { label: 'Site Finance', link: '/owner/finance', icon: 'pi-indian-rupee' },
   { label: 'Materials', link: '/owner/materials', icon: 'pi-box' },
   { label: 'Requests', link: '/owner/requests', icon: 'pi-inbox' },
   { label: 'Stock', link: '/owner/stock', icon: 'pi-database' },
@@ -23,7 +26,7 @@ const OWNER_NAV: NavItem[] = [
 
 const MANAGER_NAV: NavItem[] = [
   { label: 'Home', link: '/site/home', icon: 'pi-home' },
-  { label: 'Request Material', link: '/site/request', icon: 'pi-send' },
+  { label: 'Request Indent Quantity', link: '/site/request', icon: 'pi-send' },
   { label: 'Receive Material', link: '/site/receive', icon: 'pi-truck' },
   { label: 'Record Usage', link: '/site/usage', icon: 'pi-wrench' },
   { label: 'My Stock', link: '/site/stock', icon: 'pi-database' },
@@ -33,7 +36,8 @@ const MANAGER_NAV: NavItem[] = [
 
 @Component({
   selector: 'app-shell',
-  imports: [NgTemplateOutlet, RouterOutlet, RouterLink, RouterLinkActive, Button, Drawer],
+  imports: [NgTemplateOutlet, RouterOutlet, RouterLink, RouterLinkActive, Button, ConfirmDialog, Drawer],
+  providers: [ConfirmationService],
   template: `
     <div class="flex min-h-screen">
       <!-- Sidebar (desktop) -->
@@ -53,9 +57,14 @@ const MANAGER_NAV: NavItem[] = [
           <span class="hidden text-sm text-slate-500 sm:inline">{{ store.user().name }}</span>
           <p-button label="Logout" icon="pi pi-sign-out" size="small" severity="secondary" [outlined]="true" (onClick)="logout()" />
         </header>
-        <main class="flex-1 p-4 md:p-6"><router-outlet /></main>
+        <main class="flex-1 p-4 md:p-6">
+          @if (store.mySites().length) { <router-outlet /> }
+          @else { <p class="card">No construction site is assigned to you yet. Ask the owner to assign one.</p> }
+        </main>
       </div>
     </div>
+
+    <p-confirmdialog [style]="{ width: '22rem' }" />
 
     <ng-template #menu>
       <div class="px-5 pb-4 pt-5">
@@ -82,6 +91,7 @@ const MANAGER_NAV: NavItem[] = [
 export class Shell {
   protected store = inject(Store);
   private router = inject(Router);
+  private confirm = inject(ConfirmationService);
 
   protected drawer = signal(false);
   protected year = new Date().getFullYear();
@@ -102,7 +112,17 @@ export class Shell {
   );
 
   protected logout() {
-    this.store.logout();
-    this.router.navigateByUrl('/login');
+    this.confirm.confirm({
+      header: 'Confirm logout',
+      message: 'Are you sure you want to log out?',
+      icon: 'pi pi-sign-out',
+      acceptButtonProps: { label: 'Logout' },
+      rejectButtonProps: { label: 'Cancel', severity: 'secondary', outlined: true },
+      defaultFocus: 'reject',
+      accept: () => {
+        this.store.logout();
+        this.router.navigateByUrl('/login');
+      }
+    });
   }
 }
